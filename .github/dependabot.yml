@@ -1,0 +1,25 @@
+version: 2
+
+# Weekly updates for GitHub Actions (their pinned SHAs) and Python dependencies (uv.lock).
+# cooldown: a new version is only proposed once it has been public for 7 days, so a hijacked release is
+# usually caught and pulled before it reaches this project. Security fixes are not delayed.
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      python:
+        patterns: ["*"]

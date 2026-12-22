@@ -1,0 +1,52 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: unit (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.14"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Every action is pinned to a full commit SHA (a tag can be moved; a SHA cannot).
+      # Dependabot keeps these pins up to date.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      # --locked installs exactly the versions and hashes in uv.lock, and fails if uv.lock is out of date.
+      # Unit tests only: no browser and no network calls to portals.
+      # The end-to-end smoke test (tests/smoke_test.py) needs Chrome and is run by hand.
+      - name: Unit tests
+        run: uv run --locked --extra dev pytest -q
+
+      - name: CLI starts
+        run: |
+          uv run --locked portal-mcp --version
+          uv run --locked portal-mcp init --path "$RUNNER_TEMP/sites.yaml"
+          uv run --locked python -c "from portal_mcp.config import load_config; import sys; c = load_config(sys.argv[1]); print(sorted(c.sites))" "$RUNNER_TEMP/sites.yaml"

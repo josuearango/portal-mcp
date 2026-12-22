@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+
+# Never commit a browser profile, real configs, or captured data
+chrome-profile/
+profile/
+output/
+screenshots/
+sites.yaml
+sites.yml
+sites.json
+!src/portal_mcp/sites.example.yaml
+*.env
+.env*

@@ -1,0 +1,60 @@
+# portal-mcp sites config. Copy to ~/.portal-mcp/sites.yaml (`portal-mcp init` does it) and edit.
+# Only the sites listed here can be used. Every hostname below is a placeholder.
+
+# Where the dedicated browser listens. Keep it on 127.0.0.1. Must match `portal-mcp browser --port`.
+cdp_url: http://127.0.0.1:9222
+
+# Browser profile used by `portal-mcp browser`. Your logins live here: keep this folder private.
+# profile_dir: ~/.portal-mcp/chrome-profile
+
+# Saved JSON (save=True), screenshots and the audit log go here.
+# output_dir: ~/.portal-mcp/output
+# Every write (portal_write, and writes caused by clicks) is recorded here, one JSON line each, bodies redacted.
+# audit_log: ~/.portal-mcp/output/audit.jsonl
+
+# Each API call gives up after this many seconds (per call: timeout_seconds).
+request_timeout_seconds: 60
+
+# false (recommended): the agent can only use the sites below.
+allow_unlisted_sites: false
+
+# Reuse a tab that is already open on a site's host instead of opening a new one.
+reuse_tabs: true
+
+# Extra JSON keys / query params to redact, on top of the built-in list (token, password, cookie, ...).
+extra_secret_keys: []
+# Extra regexes whose matches are redacted anywhere (BitLocker recovery keys are built in).
+extra_secret_patterns: []          # e.g. ['\bACME-\d{6}\b']
+# Extra hosts whose responses should not be captured (analytics, chat widgets ...).
+extra_noise_hosts: []
+
+sites:
+  # 1. A portal whose web app authenticates with cookies (most classic web apps).
+  #    The agent's fetch() runs inside the portal's tab, so the browser sends the cookies itself.
+  tickets:
+    url: https://tickets.example.com
+    description: Ticketing / service desk
+    aliases: [helpdesk]
+    start_path: /
+    allow_writes: false           # set true to let portal_write POST/PUT/PATCH/DELETE (each one still needs your OK)
+    # sso_button: Sign in with SSO    # click this on the portal's sign-in page to renew an expired SSO session
+    # login_text: ["Your session has ended"]   # phrases the portal shows when you are signed out
+
+  # 2. A single-page app that keeps a bearer token in memory and adds an Authorization header itself.
+  #    fetch() from the page would get 401, so portal-mcp reuses one of the app's own requests.
+  rmm:
+    url: https://rmm.example.com
+    description: Device management console
+    auth: app
+    app_request:
+      pattern: "**/api/v1/**"     # a GET the app sends with its auth header (see 'calls' in portal_open)
+      trigger: /devices           # how to make the app send it: reload | none | /a/page | "click:Some text"
+      # write_pattern: "**/api/v1/heartbeat"   # a POST the app sends; needed for portal_write in app mode
+      timeout_seconds: 45
+
+  # 3. A console whose API lives on another host.
+  security:
+    url: https://console.example.com
+    description: Security console
+    api_hosts: [api.console.example.com]
+    # login_markers: ["/login", "/signin", "login.microsoftonline.com"]   # URL bits that mean "signed out"

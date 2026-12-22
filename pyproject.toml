@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "portal-mcp"
+version = "0.1.0"
+description = "MCP server that lets an AI agent use web portals as APIs through your own logged-in browser session (SSO, MFA, cookies), without ever reading your tokens."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE.md"]
+requires-python = ">=3.10"
+authors = [{ name = "Josue Arango" }]
+keywords = ["mcp", "model-context-protocol", "claude", "playwright", "cdp", "chrome", "sso", "browser-automation"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: System Administrators",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Internet :: WWW/HTTP :: Browsers",
+  "Topic :: System :: Systems Administration",
+]
+dependencies = [
+  "mcp>=2.0,<3",
+  "playwright>=1.49",
+  "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+portal-mcp = "portal_mcp.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/josuearango/portal-mcp"
+Issues = "https://github.com/josuearango/portal-mcp/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/portal_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
