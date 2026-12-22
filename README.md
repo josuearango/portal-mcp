@@ -66,6 +66,8 @@ Tools carry MCP annotations (`readOnlyHint`, `destructiveHint`) so clients can t
 
 You need Python 3.10+, Google Chrome (or Edge, Brave, Chromium) and an MCP client such as Claude Code or Claude Desktop. No Playwright browser download is needed: portal-mcp drives your installed Chrome.
 
+portal-mcp is on [PyPI](https://pypi.org/project/portal-mcp/) and in the official [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.josuearango/portal-mcp) as `io.github.josuearango/portal-mcp`, so MCP clients that browse the registry can find it.
+
 Install the command with [uv](https://docs.astral.sh/uv/) (recommended) or pipx:
 
 ```bash
