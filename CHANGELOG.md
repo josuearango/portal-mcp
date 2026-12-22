@@ -10,6 +10,8 @@ To update: `uv tool upgrade portal-mcp` (or `pipx upgrade portal-mcp`), then res
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 
 - `portal-mcp demo` runs Acme Helpdesk, a fake portal with a one-time-code sign-in, a JSON API and writes, to
@@ -44,6 +46,7 @@ First release.
 - Redaction of secrets in every output (keys, value patterns, BitLocker keys, your own patterns), an audit log
   of every write, one lock per site and tab claims between servers sharing a browser.
 
-[Unreleased]: https://github.com/josuearango/portal-mcp/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/josuearango/portal-mcp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/josuearango/portal-mcp/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/josuearango/portal-mcp/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/josuearango/portal-mcp/releases/tag/v0.1.0
