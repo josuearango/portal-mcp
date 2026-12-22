@@ -15,6 +15,10 @@ cdp_url: http://127.0.0.1:9222
 # Each API call gives up after this many seconds (per call: timeout_seconds).
 request_timeout_seconds: 60
 
+# Tell you (in `portal-mcp check` and portal_status) when a newer version is on PyPI.
+# It is one request to pypi.org and sends nothing about you or your portals.
+check_for_updates: true
+
 # false (recommended): the agent can only use the sites below.
 allow_unlisted_sites: false
 

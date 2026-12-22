@@ -47,6 +47,16 @@ def _cmd_check(a) -> int:
         print(f"Config error: {e}")
         return 2
     print(f"portal-mcp {__version__}")
+    if cfg.check_for_updates:
+        from .updates import HOW_TO_UPDATE, latest_version, newer
+
+        latest = latest_version()
+        if latest is None:
+            print("update:  could not reach PyPI to check")
+        elif newer(latest, __version__):
+            print(f"update:  {latest} is available. {HOW_TO_UPDATE}")
+        else:
+            print("update:  up to date")
     print(f"config:  {cfg.path or '(none found: run `portal-mcp init`)'}")
     print(f"browser: {cfg.cdp_url}")
     print(f"output:  {cfg.output_dir}")

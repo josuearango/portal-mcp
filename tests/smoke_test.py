@@ -225,7 +225,8 @@ async def main(args) -> int:
         })
     cfg_path = work / "sites.json"
     cfg_path.write_text(json.dumps({"cdp_url": f"http://127.0.0.1:{args.port}", "output_dir": str(work / "output"),
-                                    "extra_secret_patterns": [r"CUST-\d{4}"], "sites": sites}, indent=1),
+                                    "extra_secret_patterns": [r"CUST-\d{4}"], "check_for_updates": False,
+                                    "sites": sites}, indent=1),
                         encoding="utf-8")
 
     print(f"Launching headless browser on 127.0.0.1:{args.port} (profile in {work})")

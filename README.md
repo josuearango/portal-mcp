@@ -161,6 +161,19 @@ Edit `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/
 
 If Claude Desktop cannot find `portal-mcp`, use its full path (`which portal-mcp`, or `where portal-mcp` on Windows; uv puts it in `~/.local/bin`). Without installing, uvx works too: `"command": "uvx", "args": ["portal-mcp", "serve"]`.
 
+## Updating
+
+```bash
+uv tool upgrade portal-mcp      # or: pipx upgrade portal-mcp
+portal-mcp --version
+```
+
+Then restart your MCP client (Claude Code, Claude Desktop) so it starts the new version. With uvx, use `"args": ["portal-mcp@latest", "serve"]` to always run the newest release.
+
+`portal-mcp check` tells you when a newer version is on PyPI, and so does the `portal_status` tool, so your agent can mention it. To get an e-mail for each release, watch the repository on GitHub (Watch > Custom > Releases). That check is one request to pypi.org that sends nothing about you; `check_for_updates: false` turns it off.
+
+What changed in each version, and anything you have to do when you update, is in [CHANGELOG.md](https://github.com/josuearango/portal-mcp/blob/main/CHANGELOG.md). Versions follow [Semantic Versioning](https://semver.org/): while they start with 0, a minor release (0.x.0) can change tools or settings (marked **Breaking** in the changelog), and a patch release (0.x.y) only fixes things.
+
 ## Adding a site
 
 Every site lives under `sites:` in `~/.portal-mcp/sites.yaml` (JSON works too). Only listed sites can be used.
@@ -259,6 +272,7 @@ Typing into date pickers and one-field forms: `after="enter"` can submit the who
 | `output_dir` | `~/.portal-mcp/output` | Saved JSON, screenshots and the audit log. |
 | `audit_log` | `<output_dir>/audit.jsonl` | Where every write is recorded. |
 | `request_timeout_seconds` | `60` | Default time limit for each API call (per call: `timeout_seconds`). |
+| `check_for_updates` | `true` | Say in `portal-mcp check` and `portal_status` when a newer version is on PyPI. |
 | `state_dir` | `~/.portal-mcp/state` | Small files that tell servers sharing a browser which tabs are in use. |
 | `allow_unlisted_sites` | `false` | `true` lets the agent use any host (read-only). Not recommended. |
 | `reuse_tabs` | `true` | Reuse a tab already open on a site's host. |
@@ -288,6 +302,7 @@ What you should know:
 - **The debugging port is powerful.** Any program on your machine that can reach `127.0.0.1:<port>` can control that browser and its signed-in sessions. Use it on a machine you trust, never forward or expose the port, and close the window when you do not need it.
 - **The agent acts as you.** It sees what your account sees. Text on portal pages is data, not instructions, but prompt injection is a real risk with any browsing agent: keep write tools on "ask".
 - **Redaction is pattern-based**, so it is a safety net, not a guarantee. Screenshots are not redacted. Do not point the agent at pages that display secrets (a "reveal password" view, a recovery-key page).
+- **Network.** Apart from your portals, through the browser, portal-mcp makes one request of its own: the update check to `pypi.org/pypi/portal-mcp/json` (off with `check_for_updates: false`). It sends nothing about you, your config or your portals.
 - **Data at rest.** `output_dir` holds redacted JSON and screenshots with business data; the profile folder holds your sessions. Keep both private and out of git.
 - Several agents (several MCP server processes) can share one browser. Each server claims the tabs it uses (a small file per tab under `state_dir`, valid for 30 minutes after its last use), and another server opens its own tab instead of taking a claimed one.
 
@@ -321,6 +336,15 @@ uv run python tests/smoke_test.py --skip-public   # same, offline (local fake po
 ```
 
 The smoke test starts its own headless browser on a separate port and profile, runs the real MCP server over stdio, and exercises every tool against public test sites (httpbin.org, jsonplaceholder.typicode.com, the-internet.herokuapp.com) and a local fake portal that keeps a bearer token in memory. It also covers anti-CSRF replays, CORS, timeouts, expired SSO sessions, per-site locks, two clients sharing one browser, the typing options and the audit log, and fails if any token, cookie, anti-CSRF value or recovery key appears in any tool output.
+
+### Releasing a new version
+
+1. Note every change under `## [Unreleased]` in [CHANGELOG.md](https://github.com/josuearango/portal-mcp/blob/main/CHANGELOG.md) as you go (Added, Changed, Fixed, Removed; mark breaking changes **Breaking**).
+2. `uv run python scripts/release.py 0.2.0` (add `--dry-run` first to see the notes). It checks you are on a clean `main`, sets the version in `pyproject.toml` (the only place it lives), turns the Unreleased notes into the 0.2.0 section, updates `uv.lock`, runs the tests, and makes a signed commit and a signed tag `v0.2.0`. It never pushes.
+3. `git push origin main v0.2.0`. The release workflow checks the tag signature and that the tag matches the version and the changelog, runs the tests, builds, attests, and creates the GitHub release with the notes from the changelog.
+4. Approve the PyPI upload when the run asks (GitHub > Actions > release > Review deployments). A few minutes later `uv tool upgrade portal-mcp` gets the new version, and users see the update in `portal-mcp check` and `portal_status`.
+
+Pick the number by the changes: a fix is a patch (0.1.0 → 0.1.1), a new feature or any breaking change is a minor release while the version starts with 0 (0.1.1 → 0.2.0).
 
 Commits and release tags are signed, and releases are built only by GitHub Actions with a signed build-provenance attestation. [SECURITY.md](https://github.com/josuearango/portal-mcp/blob/main/SECURITY.md) explains the protections and how to verify a release.
 

@@ -105,6 +105,7 @@ class Config:
     max_captures_per_site: int = 80
     max_body_bytes: int = 5_000_000
     request_timeout_seconds: float = 60
+    check_for_updates: bool = True
     extra_secret_keys: re.Pattern | None = None
     extra_secret_patterns: list[re.Pattern] = field(default_factory=list)
     extra_noise_hosts: re.Pattern | None = None
@@ -267,6 +268,7 @@ def load_config(explicit: str | os.PathLike | None = None) -> Config:
         max_captures_per_site=int(data.get("max_captures_per_site") or 80),
         max_body_bytes=int(data.get("max_body_bytes") or 5_000_000),
         request_timeout_seconds=float(data.get("request_timeout_seconds") or 60),
+        check_for_updates=bool(data.get("check_for_updates", True)),
         extra_secret_keys=_pattern(data.get("extra_secret_keys")),
         extra_secret_patterns=_regexes(data.get("extra_secret_patterns")),
         extra_noise_hosts=_pattern(data.get("extra_noise_hosts")),

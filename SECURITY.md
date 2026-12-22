@@ -40,18 +40,20 @@ stolen GitHub password or token.
 
 ### Verifying a release
 
-Download the files from the GitHub release (or `pip download portal-mcp==0.1.0 --no-deps`: PyPI gets the same
-files) and check that GitHub Actions built them from this repository:
+Download the files from the GitHub release (or `pip download portal-mcp==<version> --no-deps`: PyPI gets the
+same files) and check that GitHub Actions built them from this repository. Replace 0.1.0 with the version you
+downloaded:
 
 ```bash
-gh attestation verify portal_mcp-0.1.0-py3-none-any.whl --repo josuearango/portal-mcp
+VERSION=0.1.0
+gh attestation verify "portal_mcp-$VERSION-py3-none-any.whl" --repo josuearango/portal-mcp
 sha256sum --check SHA256SUMS
 ```
 
 To check the signature on a tag in a clone:
 
 ```bash
-git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0
+git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag "v$VERSION"
 ```
 
 ## Scope and known limits
