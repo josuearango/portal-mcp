@@ -1,5 +1,7 @@
 # portal-mcp
 
+<!-- mcp-name: io.github.josuearango/portal-mcp -->
+
 [![PyPI](https://img.shields.io/pypi/v/portal-mcp)](https://pypi.org/project/portal-mcp/)
 [![tests](https://github.com/josuearango/portal-mcp/actions/workflows/tests.yml/badge.svg)](https://github.com/josuearango/portal-mcp/actions/workflows/tests.yml)
 

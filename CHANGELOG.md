@@ -19,6 +19,7 @@ To update: `uv tool upgrade portal-mcp` (or `pipx upgrade portal-mcp`), then res
 ### Changed
 
 - The version is defined in one place, `pyproject.toml`.
+- The README carries the marker the official MCP Registry needs to list portal-mcp.
 
 ## [0.1.0] - 2026-12-22
 
