@@ -101,6 +101,12 @@ def _cmd_init(a) -> int:
     return 0
 
 
+def _cmd_demo(a) -> int:
+    from .demo_portal import run
+
+    return run(a.port)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="portal-mcp", description="Use web portals as APIs through your own browser session.")
     ap.add_argument("--version", action="version", version=f"portal-mcp {__version__}")
@@ -127,6 +133,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--path", help="where to write it")
     p.add_argument("--force", action="store_true")
     p.set_defaults(fn=_cmd_init)
+
+    p = sub.add_parser("demo", help="run Acme Helpdesk, a fake portal to try portal-mcp safely")
+    p.add_argument("--port", type=int, default=8765, help="port on 127.0.0.1 (default 8765)")
+    p.set_defaults(fn=_cmd_demo)
 
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0].startswith("--config"):

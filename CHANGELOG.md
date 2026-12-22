@@ -12,6 +12,8 @@ To update: `uv tool upgrade portal-mcp` (or `pipx upgrade portal-mcp`), then res
 
 ### Added
 
+- `portal-mcp demo` runs Acme Helpdesk, a fake portal with a one-time-code sign-in, a JSON API and writes, to
+  try portal-mcp safely or record a demo.
 - Listed in the official MCP Registry as `io.github.josuearango/portal-mcp` (`server.json`); each release
   updates the entry after the PyPI upload.
 

@@ -178,6 +178,25 @@ Then restart your MCP client (Claude Code, Claude Desktop) so it starts the new 
 
 What changed in each version, and anything you have to do when you update, is in [CHANGELOG.md](https://github.com/josuearango/portal-mcp/blob/main/CHANGELOG.md). Versions follow [Semantic Versioning](https://semver.org/): while they start with 0, a minor release (0.x.0) can change tools or settings (marked **Breaking** in the changelog), and a patch release (0.x.y) only fixes things.
 
+## Try it on the demo portal
+
+`portal-mcp demo` runs Acme Helpdesk at http://127.0.0.1:8765: a made-up service desk with a password and one-time-code sign-in, a cookie session, an internal JSON API that its pages load their data from, and writes. Everything in it is fake, it is reachable from your computer only, and it starts from the same tickets every time.
+
+1. Run `portal-mcp demo` in a terminal. It prints the sign-in code there, and the site entry for step 3.
+2. Run `portal-mcp browser` and sign in at http://127.0.0.1:8765 with `demo` / `acme-demo` and the code.
+3. Add the site under `sites:` in your sites.yaml:
+
+   ```yaml
+   helpdesk:
+     url: http://127.0.0.1:8765
+     description: Acme Helpdesk demo (fake data)
+     allow_writes: true
+   ```
+
+4. Ask your agent, for example: "Using the helpdesk portal, which open tickets have high priority? Only number, title and client." Then: "Add a public note to ticket 1042 saying we called the user, and email the client." It previews the write, shows that the client would get an email, and sends it only after your yes.
+
+Its client records hold a Wi-Fi password and a VPN secret on purpose: ask for the clients and see portal-mcp redact them.
+
 ## Adding a site
 
 Every site lives under `sites:` in `~/.portal-mcp/sites.yaml` (JSON works too). Only listed sites can be used.
