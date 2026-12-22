@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "portal-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "MCP server that lets an AI agent use web portals as APIs through your own logged-in browser session (SSO, MFA, cookies), without ever reading your tokens."
 readme = "README.md"
 license = "MIT"

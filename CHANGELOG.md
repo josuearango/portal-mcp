@@ -10,6 +10,8 @@ To update: `uv tool upgrade portal-mcp` (or `pipx upgrade portal-mcp`), then res
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-22
+
 ### Added
 
 - Update notices: `portal-mcp check` and the `portal_status` tool say when a newer version is on PyPI.
@@ -35,5 +37,6 @@ First release.
 - Redaction of secrets in every output (keys, value patterns, BitLocker keys, your own patterns), an audit log
   of every write, one lock per site and tab claims between servers sharing a browser.
 
-[Unreleased]: https://github.com/josuearango/portal-mcp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/josuearango/portal-mcp/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/josuearango/portal-mcp/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/josuearango/portal-mcp/releases/tag/v0.1.0
