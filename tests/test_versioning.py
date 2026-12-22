@@ -25,6 +25,19 @@ def test_one_version_source():
     assert f'"{VERSION}"' not in (ROOT / "src" / "portal_mcp" / "__init__.py").read_text(encoding="utf-8")
 
 
+def test_server_json_matches_the_version():
+    server = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
+    assert server["name"] == "io.github.josuearango/portal-mcp"
+    assert len(server["description"]) <= 100  # the registry's limit
+    assert {server["version"], *(p["version"] for p in server["packages"])} == {VERSION}
+    assert server["packages"][0]["identifier"] == "portal-mcp"
+    # the registry checks PyPI ownership with this marker in the README (the PyPI description)
+    assert f"<!-- mcp-name: {server['name']} -->" in (ROOT / "README.md").read_text(encoding="utf-8")
+    bumped = json.loads(release.bump_server_json(json.dumps(server), "9.9.9"))
+    assert bumped["version"] == "9.9.9" and bumped["packages"][0]["version"] == "9.9.9"
+    assert bumped["name"] == server["name"]
+
+
 def test_changelog_covers_the_current_version():
     assert re.search(rf"(?m)^## \[{re.escape(VERSION)}\] - \d{{4}}-\d{{2}}-\d{{2}}$", CHANGELOG)
     assert re.search(r"(?m)^## \[Unreleased\]$", CHANGELOG)

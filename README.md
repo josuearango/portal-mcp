@@ -344,7 +344,7 @@ The smoke test starts its own headless browser on a separate port and profile, r
 1. Note every change under `## [Unreleased]` in [CHANGELOG.md](https://github.com/josuearango/portal-mcp/blob/main/CHANGELOG.md) as you go (Added, Changed, Fixed, Removed; mark breaking changes **Breaking**).
 2. `uv run python scripts/release.py 0.2.0` (add `--dry-run` first to see the notes). It checks you are on a clean `main`, sets the version in `pyproject.toml` (the only place it lives), turns the Unreleased notes into the 0.2.0 section, updates `uv.lock`, runs the tests, and makes a signed commit and a signed tag `v0.2.0`. It never pushes.
 3. `git push origin main v0.2.0`. The release workflow checks the tag signature and that the tag matches the version and the changelog, runs the tests, builds, attests, and creates the GitHub release with the notes from the changelog.
-4. Approve the PyPI upload when the run asks (GitHub > Actions > release > Review deployments). A few minutes later `uv tool upgrade portal-mcp` gets the new version, and users see the update in `portal-mcp check` and `portal_status`.
+4. Approve the PyPI upload when the run asks (GitHub > Actions > release > Review deployments). A few minutes later `uv tool upgrade portal-mcp` gets the new version, and users see the update in `portal-mcp check` and `portal_status`. The same run then updates the MCP Registry entry from `server.json`, which the script keeps at the same version.
 
 Pick the number by the changes: a fix is a patch (0.1.0 → 0.1.1), a new feature or any breaking change is a minor release while the version starts with 0 (0.1.1 → 0.2.0).
 

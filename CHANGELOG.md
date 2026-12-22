@@ -10,6 +10,11 @@ To update: `uv tool upgrade portal-mcp` (or `pipx upgrade portal-mcp`), then res
 
 ## [Unreleased]
 
+### Added
+
+- Listed in the official MCP Registry as `io.github.josuearango/portal-mcp` (`server.json`); each release
+  updates the entry after the PyPI upload.
+
 ## [0.1.1] - 2026-12-22
 
 ### Added

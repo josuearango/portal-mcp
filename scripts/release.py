@@ -9,12 +9,14 @@ It never pushes. After it finishes, push the commit and the tag yourself:
     git push origin main v0.2.0
 
 The release workflow then checks the signed tag, tests, builds, attests, creates the GitHub release with the
-notes from CHANGELOG.md, and waits for your approval before uploading to PyPI.
+notes from CHANGELOG.md, waits for your approval before uploading to PyPI, and then updates the MCP Registry
+entry (server.json).
 """
 from __future__ import annotations
 
 import argparse
 import datetime
+import json
 import re
 import subprocess
 import sys
@@ -43,6 +45,15 @@ def as_tuple(v: str) -> tuple[int, ...]:
 
 def bump_pyproject(pyproject: str, new: str) -> str:
     return PYPROJECT_VERSION.sub(f'version = "{new}"', pyproject, count=1)
+
+
+def bump_server_json(text: str, new: str) -> str:
+    """Set the version of server.json (the MCP Registry entry) and of each of its packages."""
+    server = json.loads(text)
+    server["version"] = new
+    for package in server.get("packages", []):
+        package["version"] = new
+    return json.dumps(server, indent=2, ensure_ascii=False) + "\n"
 
 
 def unreleased_body(changelog: str) -> str:
@@ -83,7 +94,7 @@ def run(*cmd: str, capture: bool = False) -> str:
 def release(new: str, dry_run: bool) -> None:
     if not VERSION.match(new):
         raise ReleaseError(f"{new!r} is not a version like 1.2.3.")
-    pyproject_path, changelog_path = ROOT / "pyproject.toml", ROOT / "CHANGELOG.md"
+    pyproject_path, changelog_path, server_path = ROOT / "pyproject.toml", ROOT / "CHANGELOG.md", ROOT / "server.json"
     pyproject = pyproject_path.read_text(encoding="utf-8")
     changelog = changelog_path.read_text(encoding="utf-8")
     old = current_version(pyproject)
@@ -106,12 +117,13 @@ def release(new: str, dry_run: bool) -> None:
         return
 
     pyproject_path.write_text(bump_pyproject(pyproject, new), encoding="utf-8", newline="\n")
+    server_path.write_text(bump_server_json(server_path.read_text(encoding="utf-8"), new), encoding="utf-8", newline="\n")
     changelog_path.write_text(new_changelog, encoding="utf-8", newline="\n")
     run("uv", "lock", "-q")
     run("uv", "sync", "-q", "--locked", "--extra", "dev")
     print("Running the tests ...")
     run("uv", "run", "--locked", "--extra", "dev", "pytest", "-q")
-    run("git", "add", "pyproject.toml", "uv.lock", "CHANGELOG.md")
+    run("git", "add", "pyproject.toml", "uv.lock", "CHANGELOG.md", "server.json")
     run("git", "commit", "-S", "-q", "-m", f"Release {new}")
     run("git", "tag", "-s", f"v{new}", "-m", f"portal-mcp {new}")
     print(f"\nCommitted and tagged v{new} (both signed). To publish it:\n\n    git push origin main v{new}\n\n"
