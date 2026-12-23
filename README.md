@@ -96,6 +96,8 @@ notepad $env:USERPROFILE\.portal-mcp\sites.yaml
 portal-mcp browser
 ```
 
+**Asking Claude in the Claude desktop app to install it?** On Windows the desktop app can run Claude's commands in an app container that keeps new files under `AppData` in a private copy. A `uv tool install` run there then works inside the app only, and in your own terminal `portal-mcp` fails with `uv trampoline failed to canonicalize script path` (fix: see Troubleshooting). So run `uv tool install portal-mcp` in your own PowerShell window. Claude: if you are in the desktop app on Windows, run the install in the user's own terminal if your tools can, or ask them to run it. `portal-mcp init`, `claude mcp add` and the browser profile write to the home folder, so Claude can run those from the app.
+
 No Python handy for the browser step? `scripts\launch-browser.cmd [port] [profile]` does the same. The profile defaults to `%USERPROFILE%\.portal-mcp\chrome-profile`. Tip: in that window, set Chrome to "Continue where you left off" so tabs and sessions come back after a restart.
 
 ### macOS
@@ -172,7 +174,7 @@ uv tool upgrade portal-mcp      # or: pipx upgrade portal-mcp
 portal-mcp --version
 ```
 
-Then restart your MCP client (Claude Code, Claude Desktop) so it starts the new version. With uvx, use `"args": ["portal-mcp@latest", "serve"]` to always run the newest release.
+Then restart your MCP client (Claude Code, Claude Desktop) so it starts the new version. On Windows, upgrade from your own terminal, not through Claude in the desktop app, for the reason given under [Windows](#windows). With uvx, use `"args": ["portal-mcp@latest", "serve"]` to always run the newest release.
 
 `portal-mcp check` tells you when a newer version is on PyPI, and so does the `portal_status` tool, so your agent can mention it. To get an e-mail for each release, watch the repository on GitHub (Watch > Custom > Releases). That check is one request to pypi.org that sends nothing about you; `check_for_updates: false` turns it off.
 
@@ -346,6 +348,7 @@ Found a security problem? Please report it privately (see [SECURITY.md](https://
 | `timed_out: true`, or 502/503/504 | The query is too heavy. Filter it or ask for fewer rows; raise `timeout_seconds` if it really needs longer. |
 | Status 0 on an API host | The browser cannot reach that host: open it in the portal-mcp window once (sign in if it asks), then retry. |
 | "The app did not send a request matching ..." | Pick a `pattern` from the `calls` that `portal_open` listed for that page, or change `trigger`. |
+| `uv trampoline failed to canonicalize script path` (Windows) | Claude installed portal-mcp from inside the Claude desktop app, so it went into the app's private copy of `AppData`. In your own PowerShell window, remove that copy and install again: `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Packages\Claude_*\LocalCache\Roaming\uv\tools\portal-mcp"`, then `uv tool install --force portal-mcp`. |
 | A dry run shows no requests | The form may need more input, or the app saves over WebSocket or through a service worker (not interceptable). |
 
 ## Development

@@ -10,6 +10,11 @@ To update: `uv tool upgrade portal-mcp` (or `pipx upgrade portal-mcp`), then res
 
 ## [Unreleased]
 
+### Fixed
+
+- README: on Windows, install and upgrade from your own terminal, not through Claude in the Claude desktop app,
+  whose app container keeps a private copy of `AppData`; Troubleshooting says how to repair such an install.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added
