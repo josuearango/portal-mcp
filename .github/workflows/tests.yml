@@ -17,6 +17,8 @@ jobs:
   unit:
     name: unit (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    # Each job runs in under a minute. A macOS job cancelled after ~15 minutes with no steps never got a runner
+    # (GitHub's macOS capacity, not this timeout); retry-no-runner.yml re-runs those jobs.
     timeout-minutes: 15
     strategy:
       fail-fast: false
