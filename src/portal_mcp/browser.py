@@ -25,6 +25,9 @@ from urllib.parse import urlparse
 from .config import Config, Site
 from .heuristics import PAGE_PROBE_JS, login_page
 from .safety import (
+    PASSWORD_MEMORY_JS,
+    SECRET_FIELD_JS,
+    SECRET_FIELD_NAME,
     WRITE_METHODS,
     is_noise_host,
     is_sensitive_url,
@@ -56,10 +59,25 @@ FETCH_JS = r"""async ([reqs, maxBytes, timeoutMs]) => Promise.all(reqs.map(async
 
 CLAIM_TTL = 1800  # seconds a tab stays reserved for the server that last used it
 DROP_HEADERS = {"content-length", "cookie", "host", "connection", "transfer-encoding"}
+TEMPLATE_MAX_AGE = 45 * 60  # an app request is reused at most this long after the app sent it
+ALIVE_CHECK_EVERY = 5       # seconds between two checks that the connection to the browser still answers
+ALIVE_TIMEOUT = 5           # a check slower than this means "busy", not "dead"
 
 
 class BrowserError(RuntimeError):
     pass
+
+
+def clean_error(e: BaseException) -> str:
+    """A Playwright error without its 'Call log' (it can list the request's headers), redacted and short."""
+    msg = str(e).split("Call log")[0]
+    return redact_text(re.sub(r"\s+", " ", msg).strip())[:300]
+
+
+def app_accepted(res: list[dict]) -> bool:
+    """Did the portal accept the reused app request? One good answer is enough: a 403 or an error on another
+    URL belongs to that URL only."""
+    return any(200 <= (r.get("status") or 0) < 300 for r in res) or all(r.get("status") not in (0, 401, 403) for r in res)
 
 
 class Browser:
@@ -74,18 +92,61 @@ class Browser:
         self.captures: dict[str, list[dict]] = defaultdict(list)
         self.writes: dict[str, list[dict]] = defaultdict(list)
         self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._write_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._templates: dict[tuple[str, str], dict] = {}
         self._connect_lock = asyncio.Lock()
+        self._checked = 0.0
+        self.reconnects = 0
         atexit.register(self.release_claims)
 
     def lock(self, site: Site) -> asyncio.Lock:
-        """One lock per site: a slow call on one portal never blocks another portal."""
+        """The site's page lock, for everything that uses its tab (pages, clicks, typing, calls made from the
+        tab). One per site: a slow call on one portal never blocks another portal."""
         return self._locks[site.name]
 
+    def write_lock(self, site: Site) -> asyncio.Lock:
+        """Writes to one site go one at a time, in the order they were asked for."""
+        return self._write_locks[site.name]
+
     # ------------------------------------------------------------------ connection
+    async def _alive(self) -> bool:
+        """Does the connection really answer? is_connected() can still say yes after Playwright's helper process
+        has died, and then every call fails until the server restarts. Slow is not dead: a timeout counts as alive."""
+        b = self._browser
+        if b is None or not b.is_connected():
+            return False
+        if time.monotonic() - self._checked < ALIVE_CHECK_EVERY:
+            return True
+        try:
+            cdp = await asyncio.wait_for(b.new_browser_cdp_session(), ALIVE_TIMEOUT)
+            await asyncio.wait_for(cdp.detach(), ALIVE_TIMEOUT)
+        except asyncio.TimeoutError:
+            pass
+        except Exception:
+            return False
+        self._checked = time.monotonic()
+        return True
+
+    @staticmethod
+    async def _stop(pw) -> None:
+        try:
+            await asyncio.wait_for(pw.stop(), 5)
+        except Exception:
+            pass
+
     async def connect(self):
+        if await self._alive():
+            return self._browser
         async with self._connect_lock:
-            if self._browser is not None and self._browser.is_connected():
+            if await self._alive():
                 return self._browser
+            if self._browser is not None:
+                # It says connected (or did) but does not answer: start again with a new helper process.
+                old, self._browser, self._pw = self._pw, None, None
+                self._templates.clear()
+                self.reconnects += 1
+                if old is not None:
+                    asyncio.ensure_future(self._stop(old))
             from playwright.async_api import async_playwright
 
             if self._pw is None:
@@ -106,6 +167,7 @@ class Browser:
             self._pages.clear()
             self._tids.clear()
             self._hooked.clear()
+            self._checked = time.monotonic()
             return self._browser
 
     async def close(self):
@@ -123,6 +185,7 @@ class Browser:
         self.release_claims()
         self._browser = self._pw = None
         self._pages.clear()
+        self._templates.clear()
 
     async def is_running(self) -> bool:
         try:
@@ -217,11 +280,25 @@ class Browser:
             self._hooked.add((site.name, id(p)))
             p.on("response", lambda r, s=site: asyncio.ensure_future(self._capture(s, r)))
             p.on("request", lambda r, s=site: self._on_request(s, r))
+            await self._remember_passwords(p)
         self._pages[site.name] = p
         if not existing and navigate:
             await p.goto(site.absolute(site.start_path), wait_until="domcontentloaded")
             await self.settle(p, 3)
         return p
+
+    @staticmethod
+    async def _remember_passwords(p) -> None:
+        """From now on the tab remembers which of its inputs were password fields (see PASSWORD_MEMORY_JS)."""
+        try:
+            await p.add_init_script(script=f"({PASSWORD_MEMORY_JS})()")
+        except Exception:
+            pass
+        for fr in p.frames:
+            try:
+                await asyncio.wait_for(fr.evaluate(PASSWORD_MEMORY_JS), 3)
+            except Exception:
+                pass
 
     @staticmethod
     async def settle(p, seconds: float):
@@ -373,6 +450,30 @@ class Browser:
                     return True
         return False
 
+    async def secret_fields(self, scope, fields: set[tuple[str, str | None]]) -> set[tuple[str, str | None]]:
+        """Which of these accessibility-tree fields (role, name) are secret: password, one-time code or payment
+        fields, including a password shown with "show password". Looks at the fields' type, attributes and
+        labels, never at their values. A field that cannot be checked (not found, an error) counts as secret."""
+        some = f"els => els.length === 0 ? null : els.some(e => ({SECRET_FIELD_JS})(e))"
+        # A selector that points at the field itself: the scope is the field.
+        itself = f"e => e.matches('input, textarea') ? ({SECRET_FIELD_JS})(e) : true"
+        out: set[tuple[str, str | None]] = set()
+        for role, name in fields:
+            if name is None or SECRET_FIELD_NAME.search(name):
+                out.add((role, name))
+                continue
+            # Without a name the field cannot be told apart from the others of its role: any secret one counts.
+            loc = scope.get_by_role(role, name=name, exact=True) if name else scope.get_by_role(role)
+            try:
+                secret = await asyncio.wait_for(loc.evaluate_all(some), 10)
+                if secret is None:
+                    secret = await asyncio.wait_for(scope.evaluate(itself), 10)
+                if secret is not False:
+                    out.add((role, name))
+            except Exception:
+                out.add((role, name))
+        return out
+
     # ------------------------------------------------------------------ API calls
     async def direct(self, p, reqs: list[tuple[str, str, str | None, str | None]], timeout_s: float) -> list[dict]:
         """fetch() from the page with the page's cookies. reqs: (url, method, body, content_type)."""
@@ -418,25 +519,133 @@ class Browser:
                 finally:
                     await resp.dispose()
             except Exception as e:
-                msg = str(e)
-                timed_out = "timeout" in msg.lower()
+                timed_out = "timeout" in str(e).lower()
                 return {"url": url, "method": method, "status": 0, "ms": int((time.time() - t0) * 1000), "via": via,
-                        "timedOut": timed_out, "error": "timed out" if timed_out else msg[:300]}
+                        "timedOut": timed_out, "error": "timed out" if timed_out else clean_error(e)}
 
         return list(await asyncio.gather(*[one(*r) for r in reqs]))
 
-    async def via_app(self, p, site: Site, reqs: list[tuple[str, str, str | None, str | None]],
-                      timeout_s: float) -> list[dict]:
-        """Reuse one of the app's own requests (with its own auth header) to call our URLs.
+    # ------------------------------------------------------------------ the app's own request, reused
+    # Header-auth portals: portal-mcp hangs its call on a request the web app sends itself (Playwright route.fetch
+    # copies that request, auth header included, without portal-mcp reading it). Getting a fresh one means
+    # reloading or clicking, so the last one the portal accepted is kept and reused for a few minutes
+    # (app_request.reuse_seconds): later calls skip the trigger and never touch the tab.
+    def _template(self, site: Site, kind: str) -> dict | None:
+        ar = site.app_request
+        tpl = self._templates.get((site.name, kind))
+        if tpl is None or ar is None or ar.reuse_seconds <= 0:
+            return None
+        now = time.time()
+        if now - tpl["t"] > ar.reuse_seconds or now - tpl["born"] > TEMPLATE_MAX_AGE or tpl["page"].is_closed():
+            self._templates.pop((site.name, kind), None)
+            return None
+        return tpl
 
-        Reads use the first GET matching app_request.pattern; writes use the first POST/PUT/PATCH
-        matching app_request.write_pattern (so the app's JSON content-type comes along). The app's
-        own request then continues unchanged. Headers are never read or returned.
+    def has_template(self, site: Site, writing: bool = False) -> bool:
+        return self._template(site, "write" if writing else "read") is not None
+
+    def forget_app_requests(self, site: Site) -> None:
+        """Drop the kept app requests of a site (after its session expired: their auth is the old one)."""
+        for kind in ("read", "write"):
+            self._templates.pop((site.name, kind), None)
+
+    async def _route_fetch(self, route, reqs: list[tuple[str, str, str | None, str | None]], timeout_s: float,
+                           writing: bool, via: str) -> list[dict]:
+        max_bytes = self.cfg.max_body_bytes
+        turn = asyncio.Semaphore(6)   # big batches go 6 at a time, like a browser does per host
+
+        async def one(url: str, method: str, body: str | None) -> dict:
+            async with turn:
+                t0 = time.time()
+                try:
+                    kw: dict[str, Any] = {"url": url, "timeout": timeout_s * 1000, "max_retries": 0}
+                    if method != route.request.method:
+                        kw["method"] = method
+                    if writing:
+                        kw["post_data"] = body or ""   # "" replaces the app's own body (never resend it)
+                    resp = await route.fetch(**kw)
+                    try:
+                        raw = await resp.body()
+                        out = {"url": url, "method": method, "status": resp.status, "ms": int((time.time() - t0) * 1000),
+                               "contentType": resp.headers.get("content-type", ""), "bytes": len(raw), "via": via}
+                        if len(raw) > max_bytes:
+                            out.update(tooLarge=True, text="")
+                        else:
+                            out["text"] = raw.decode("utf-8", errors="replace")
+                        return out
+                    finally:
+                        try:
+                            await resp.dispose()
+                        except Exception:
+                            pass
+                except Exception as e:
+                    timed_out = "timeout" in str(e).lower()
+                    return {"url": url, "method": method, "status": 0, "ms": int((time.time() - t0) * 1000),
+                            "timedOut": timed_out, "error": "timed out" if timed_out else clean_error(e), "via": via}
+
+        return list(await asyncio.gather(*[one(u, m, b) for u, m, b, _ in reqs]))
+
+    async def app_template_fetch(self, site: Site, reqs: list[tuple[str, str, str | None, str | None]],
+                                 timeout_s: float) -> tuple[list[dict] | None, str]:
+        """Send with the app request kept from an earlier call, without touching the tab.
+
+        Returns (results, why). results is None when a fresh app request is needed: there is no live one, the
+        portal did not accept it for a read (reads are safe to send again), or it answered 401 to a write (401
+        means rejected before it was processed: the only answer after which a write is sent again, once).
+        A write that gets no answer (timeout, status 0) is returned as it is: nobody knows whether it was applied.
+        """
+        writing = any(m in WRITE_METHODS for _, m, _, _ in reqs)
+        kind = "write" if writing else "read"
+        tpl = self._template(site, kind)
+        if tpl is None:
+            return None, ""
+        res = await self._route_fetch(tpl["route"], reqs, timeout_s, writing, "app-request (reused)")
+        if not writing:
+            if app_accepted(res):
+                tpl["t"] = time.time()
+                return res, ""
+            self._templates.pop((site.name, kind), None)
+            return None, "the reused app request was not accepted any more"
+        status = res[0].get("status") or 0
+        if status == 401:
+            self._templates.pop((site.name, kind), None)
+            return None, "401"
+        if 200 <= status < 300:
+            tpl["t"] = time.time()
+        elif status == 0:
+            self._templates.pop((site.name, kind), None)
+        return res, ""
+
+    async def via_app(self, p, site: Site, reqs: list[tuple[str, str, str | None, str | None]],
+                      timeout_s: float, reuse: bool = True) -> list[dict]:
+        """Call our URLs with the app's own request (and so with its own auth header).
+
+        First with the app request kept from an earlier call (see app_template_fetch), then with a fresh one:
+        reads use the first GET matching app_request.pattern; writes use the first POST/PUT/PATCH matching
+        app_request.write_pattern (so the app's JSON content-type comes along). The app's own request then
+        continues unchanged. Headers are never read or returned. reuse=False skips the kept request.
         """
         ar = site.app_request
         if ar is None:
             raise BrowserError(f"Site {site.name!r} has no app_request section in the config.")
         writing = any(m in WRITE_METHODS for _, m, _, _ in reqs)
+        if writing and len(reqs) != 1:
+            raise BrowserError("A write is sent on its own, never in a batch.")
+        retried = ""
+        if reuse:
+            res, why = await self.app_template_fetch(site, reqs, timeout_s)
+            if res is not None:
+                return res
+            retried = why
+        res = await self._via_app_fresh(p, site, reqs, timeout_s, writing)
+        if retried == "401":
+            for r in res:
+                r["retried_after_401"] = True
+        return res
+
+    async def _via_app_fresh(self, p, site: Site, reqs: list[tuple[str, str, str | None, str | None]],
+                             timeout_s: float, writing: bool) -> list[dict]:
+        ar = site.app_request
         pattern = ar.write_pattern if writing else ar.pattern
         trigger = (ar.write_trigger or ar.trigger) if writing else ar.trigger
         if not pattern:
@@ -457,30 +666,7 @@ class Browser:
         loop = asyncio.get_running_loop()
         done: asyncio.Future = loop.create_future()
         state = {"used": False}
-        max_bytes = self.cfg.max_body_bytes
-
-        async def one(route, url: str, method: str, body: str | None) -> dict:
-            t0 = time.time()
-            try:
-                kw: dict[str, Any] = {"url": url, "timeout": timeout_s * 1000}
-                if method != route.request.method:
-                    kw["method"] = method
-                if writing:
-                    kw["post_data"] = body or ""   # "" replaces the app's own body (never resend it)
-                resp = await route.fetch(**kw)
-                raw = await resp.body()
-                ct = resp.headers.get("content-type", "")
-                out = {"url": url, "method": method, "status": resp.status, "ms": int((time.time() - t0) * 1000),
-                       "contentType": ct, "bytes": len(raw), "via": "app-request"}
-                if len(raw) > max_bytes:
-                    out.update(tooLarge=True, text="")
-                else:
-                    out["text"] = raw.decode("utf-8", errors="replace")
-                return out
-            except Exception as e:
-                timed_out = "timeout" in str(e).lower()
-                return {"url": url, "method": method, "status": 0, "ms": int((time.time() - t0) * 1000),
-                        "timedOut": timed_out, "error": "timed out" if timed_out else str(e)[:300], "via": "app-request"}
+        kind = "write" if writing else "read"
 
         async def handler(route):
             req = route.request
@@ -488,15 +674,19 @@ class Browser:
             if state["used"] or not wanted or is_sensitive_url(req.url):
                 await route.continue_()
                 return
-            state["used"] = True
+            state["used"] = True   # one batch per call: a write is never sent twice from here
+            keep, born = False, time.time()
             try:
-                res = await asyncio.gather(*[one(route, u, m, b) for u, m, b, _ in reqs])
+                res = await self._route_fetch(route, reqs, timeout_s, writing, "app-request")
+                keep = (200 <= (res[0].get("status") or 0) < 300) if writing else app_accepted(res)
                 if not done.done():
                     done.set_result(res)
             except Exception as e:  # pragma: no cover
                 if not done.done():
                     done.set_exception(e)
             finally:
+                if keep and ar.reuse_seconds > 0:
+                    self._templates[(site.name, kind)] = {"route": route, "t": time.time(), "born": born, "page": p}
                 try:
                     await route.continue_()
                 except Exception:
@@ -512,6 +702,7 @@ class Browser:
                 "and look at 'calls' to pick a pattern the page really sends (or check that the session is active)."
             ) from None
         finally:
+            state["used"] = True   # too late now: never let it go out after the caller was told it failed
             try:
                 await p.unroute(pattern, handler)
             except Exception:

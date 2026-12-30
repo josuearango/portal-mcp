@@ -19,6 +19,8 @@ get, the user's tokens, cookies or passwords.
    `where=["items.status=Open"]` (operators `= != ~ !~ > >= < <=`, `~` means contains). Big result? `save=True` and
    read the saved file instead of printing it all.
 5. `portal_batch_get(site, [...])`: up to 25 GETs at once (detail + history + related records in one call).
+   Several portals at once: `portal_batch_get(batch={"site_a": [...], "site_b": [...]})`; a slow or
+   signed-out portal only fails its own entries.
 
 Prefer the API over clicking through pages. Open pages only to discover routes or when there is no API.
 

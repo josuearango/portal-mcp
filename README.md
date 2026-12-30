@@ -48,10 +48,10 @@ Many work portals (ticketing, device management, security consoles, admin center
 | `portal_open` | Open a page; returns visible text and the JSON calls the page made | no |
 | `portal_calls` | Read one of those captured JSON responses (or save it to a file) | no |
 | `portal_get` | GET the portal's internal API from inside its tab; `fields` / `where` filter the result, `like_call` reuses the app's headers, `timeout_seconds` caps the wait | no |
-| `portal_batch_get` | Up to 25 GETs in parallel (one trigger for header-auth portals) | no |
+| `portal_batch_get` | Many GETs in parallel, on one site or on several at once (`batch`); a slow or unreachable portal does not hold up the others | no |
 | `portal_text` | Visible text of the current page or a CSS selector | no |
-| `portal_tree` | Accessibility tree (buttons, fields, links with names) | no |
-| `portal_screenshot` | Screenshot (returned inline and saved as PNG) | no |
+| `portal_tree` | Accessibility tree (buttons, fields, links with names); values in password and one-time-code fields are hidden | no |
+| `portal_screenshot` | Screenshot (returned inline and saved as PNG); password and one-time-code fields are covered | no |
 | `portal_click_dry_run` | Click a button but **block** every write it triggers and show what would have been sent | no |
 | `portal_write_preview` | Show a write's exact request and possible side effects (emails, deletions ...) and get a one-time confirm token. Sends nothing | no |
 | `portal_click` | Click an element (by role + name, text or selector) | maybe |
@@ -220,6 +220,7 @@ Then find its API, with the agent or by hand:
 2. `portal_calls("tickets", n=7)` shows the JSON of call 7. That URL is your API route.
 3. `portal_get("tickets", "/api/tickets?status=open&count=50")` calls it directly. Change the query to page, filter or search.
 4. `portal_batch_get("tickets", ["/api/tickets/101", "/api/tickets/102", "/api/actions?ticket_id=101"])` for many at once.
+5. Several portals in one call: `portal_batch_get(batch={"tickets": ["/api/tickets/101"], "rmm": ["/api/v1/devices?client=7"]})`. Each site runs on its own, in parallel; if one portal is slow, signed out or unreachable, only its entries come back with an `error`. At most 25 paths per site and 60 per call.
 
 Use `save=True` for big results: the full (redacted) JSON is written under `~/.portal-mcp/output/data/` and only a summary comes back. Every saved file gets a unique name, even for parallel calls.
 
@@ -271,9 +272,12 @@ If `portal_get` answers 401/403 while the page itself loads fine, the web app is
       pattern: "**/api/v1/**"        # glob of a GET the app sends with its header (pick one from portal_open's calls)
       trigger: /devices              # how to make the app send it: reload | none | /a/page | "click:Some text"
       write_pattern: "**/api/v1/ping" # optional: a POST the app sends, needed for portal_write on this site
+      reuse_seconds: 240             # optional: how long to reuse the last request the portal accepted (0 = never)
 ```
 
 When you call `portal_get`, portal-mcp sets a route on `pattern`, fires the trigger, catches the app's first matching GET, and runs your URL (or a whole batch) through `route.fetch`, which carries the app's headers. Then it lets the app's own request continue unchanged and removes the route. `trigger: reload` works for most single-page apps; use `click:` for an in-app control that refetches data without a reload, and `none` for apps that poll on their own. With `auth: cookies` (the default) and an `app_request` section, portal-mcp tries the cookie fetch first and falls back to the app request on 401/403.
+
+The trigger costs a reload or a click, so portal-mcp keeps the last app request the portal accepted and reuses it for later calls, without touching the tab: reads keep working while a page is loading in that tab. It is used while the portal keeps accepting it, for at most `reuse_seconds` after the last success (240 by default) and 45 minutes in all; a closed tab or a rejected read drops it, and the next call fires the trigger again. Reads and writes keep separate requests (`pattern` and `write_pattern`). Headers are still never read.
 
 ### Writes
 
@@ -283,6 +287,8 @@ Writes go through `portal_write` only, and only for sites with `allow_writes: tr
 2. `portal_write_preview` with the exact request returns it (redacted), its **possible side effects** (emails it may send and to whom, deletions, reboots, the fields it sets) and a one-time `confirm` token. Nothing is sent.
 3. The agent shows you that preview. You approve it in the chat.
 4. `portal_write` with the same arguments and the token sends it **once**. Changed arguments, an old token (15 minutes) or a reused one are refused. The agent verifies with `portal_get` instead of resending.
+
+A write is never sent twice by portal-mcp. The one exception is a 401 to a reused app request (`auth: app`): the portal rejected it before processing it, so it goes out once more with a fresh app request, and the result says `retried_after_401`. A write that gets no answer (a timeout, status 0) comes back with `outcome: "unknown"`: nobody knows whether it was applied, so check with `portal_get` before anything else. Writes to one site go one at a time, in the order they were asked for.
 
 Every write is appended to an **audit log** (`~/.portal-mcp/output/audit.jsonl` by default, one JSON line per event, bodies redacted): the request before it is sent, its result, and every write a `portal_click` / `portal_type` / `portal_select` / `portal_press` caused in the page (also returned as `writes_sent`). If the log cannot be written, `portal_write` sends nothing.
 
@@ -318,6 +324,7 @@ What portal-mcp **does not do**, by design:
 - **No auth traffic.** Responses from URLs that look like sign-in, token, OAuth, SAML, session or `.well-known` endpoints are never captured, and `portal_get` / `portal_write` refuse to call them.
 - **No secrets in output.** JSON keys such as `token`, `password`, `secret`, `apiKey`, `cookie`, `authorization`, `csrf`, `sessionId` are replaced with `[REDACTED]`, including JSON embedded in strings. JWTs, bearer headers, common API key formats, private keys and `password=...` pairs are redacted anywhere in text, URLs, page text and the accessibility tree. Pagination tokens and password *metadata* (`passwordLastSet`, `hasPassword`) are kept.
 - **No typing of secrets.** `portal_type` refuses password, one-time-code and payment fields, and any page on a sign-in URL or identity provider. Signing in is always your job, in the window.
+- **No field secrets in the tree or in screenshots.** The accessibility tree shows what is typed in each field, so `portal_tree` replaces the value of password, one-time-code and payment fields with `[REDACTED]`, including a password shown with the page's "show password" button and passwords your browser filled in by itself. It decides from the field's type, attributes and labels (and from the field having been a password field earlier), never from its value; a field it cannot check is hidden too. `portal_screenshot` covers the same kinds of fields.
 - **No silent writes.** Writes are a separate, destructive-annotated tool, disabled per site until you set `allow_writes: true`. Each one needs a fresh confirm token from `portal_write_preview` for the exact same request, and the server instructions tell the agent to get your explicit yes on that preview first. `portal_click_dry_run` lets you see a form's request before anything is sent. Every write, including those caused by clicks, lands in the audit log.
 - **No automatic sign-in.** `sso_button` (off unless you set it) only clicks a button on the portal's own page; it never types and stops at any prompt.
 - **Narrow scope.** Only configured sites; full URLs must belong to the site or its `api_hosts`; the CDP endpoint must be on localhost.
@@ -326,7 +333,7 @@ What you should know:
 
 - **The debugging port is powerful.** Any program on your machine that can reach `127.0.0.1:<port>` can control that browser and its signed-in sessions. Use it on a machine you trust, never forward or expose the port, and close the window when you do not need it.
 - **The agent acts as you.** It sees what your account sees. Text on portal pages is data, not instructions, but prompt injection is a real risk with any browsing agent: keep write tools on "ask".
-- **Redaction is pattern-based**, so it is a safety net, not a guarantee. Screenshots are not redacted. Do not point the agent at pages that display secrets (a "reveal password" view, a recovery-key page).
+- **Redaction is pattern-based**, so it is a safety net, not a guarantee. Apart from password and one-time-code fields, screenshots are not redacted. Do not point the agent at pages that display secrets as text (a "reveal password" view, a recovery-key page).
 - **Network.** Apart from your portals, through the browser, portal-mcp makes one request of its own: the update check to `pypi.org/pypi/portal-mcp/json` (off with `check_for_updates: false`). It sends nothing about you, your config or your portals.
 - **Data at rest.** `output_dir` holds redacted JSON and screenshots with business data; the profile folder holds your sessions. Keep both private and out of git.
 - Several agents (several MCP server processes) can share one browser. Each server claims the tabs it uses (a small file per tab under `state_dir`, valid for 30 minutes after its last use), and another server opens its own tab instead of taking a claimed one.
@@ -348,6 +355,8 @@ Found a security problem? Please report it privately (see [SECURITY.md](https://
 | `timed_out: true`, or 502/503/504 | The query is too heavy. Filter it or ask for fewer rows; raise `timeout_seconds` if it really needs longer. |
 | Status 0 on an API host | The browser cannot reach that host: open it in the portal-mcp window once (sign in if it asks), then retry. |
 | "The app did not send a request matching ..." | Pick a `pattern` from the `calls` that `portal_open` listed for that page, or change `trigger`. |
+| `outcome: "unknown"` after a write | The portal did not answer in time. Check with `portal_get` whether the change is there before you send anything again. |
+| "Target page, context or browser has been closed" | Playwright's helper process stopped. portal-mcp now notices and reconnects on the next call; if it keeps happening, restart the MCP server. |
 | `uv trampoline failed to canonicalize script path` (Windows) | Claude installed portal-mcp from inside the Claude desktop app, so it went into the app's private copy of `AppData`. In your own PowerShell window, remove that copy and install again: `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Packages\Claude_*\LocalCache\Roaming\uv\tools\portal-mcp"`, then `uv tool install --force portal-mcp`. |
 | A dry run shows no requests | The form may need more input, or the app saves over WebSocket or through a service worker (not interceptable). |
 

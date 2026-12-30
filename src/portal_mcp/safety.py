@@ -181,13 +181,92 @@ def is_noise_host(host: str, extra: re.Pattern | None = None) -> bool:
     return bool(NOISE_HOSTS.search(host) or (extra is not None and extra.search(host)))
 
 
-# JavaScript run on a form field before typing. True means "this is a secret field: refuse".
+# JavaScript run on a form field. True means "this is a secret field": portal_type refuses to type in it and
+# portal_tree hides its value. A password shown with the page's "show password" button is type=text, so the
+# field's name, id, autocomplete, labels and placeholder count too.
 SECRET_FIELD_JS = r"""e => {
   const a = n => (e.getAttribute(n) || '').toLowerCase();
   const type = (e.type || a('type')).toLowerCase();
   const ac = a('autocomplete');
-  const words = [a('name'), a('id'), a('aria-label'), a('placeholder'), a('data-testid')].join(' ');
+  const labels = Array.from(e.labels || []).map(l => (l.textContent || '').toLowerCase());
+  const words = [a('name'), a('id'), a('aria-label'), a('placeholder'), a('data-testid'), a('title'), ...labels].join(' ');
   return type === 'password'
       || /current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp/.test(ac)
-      || /passw|passcode|passphrase|\botp\b|one.?time|\bmfa\b|\b2fa\b|totp|verification.?code|security.?code|\bcvv\b|\bcvc\b|\bpin\b/.test(words);
+      || (window.__portalMcpPw !== undefined && window.__portalMcpPw.has(e))
+      || /passw|passcode|passphrase|(^|[^a-z])(pass|pwd|pw)([^a-z]|$)|\botp\b|one.?time|\bmfa\b|\b2fa\b|totp|verification.?code|security.?code|\bcvv\b|\bcvc\b|\bpin\b|contrase|passwort|kennwort|mot de passe|senha|wachtwoord|hasło|haslo|lösenord|salasana|adgangskode|şifre|пароль|パスワード|密码|密碼|비밀번호/.test(words);
 }"""
+
+# Run in every frame of a portal tab: remembers which inputs were password fields, so a password shown with the
+# page's "show password" button (now type=text) still counts as one. Keeps element references only, never values.
+PASSWORD_MEMORY_JS = r"""() => {
+  if (window.__portalMcpPw !== undefined) return;
+  const seen = new WeakSet();
+  Object.defineProperty(window, '__portalMcpPw', {value: seen, enumerable: false});
+  const note = n => { if (n && n.tagName === 'INPUT' && String(n.type).toLowerCase() === 'password') seen.add(n); };
+  const scan = r => { if (r && r.querySelectorAll) r.querySelectorAll('input').forEach(note); };
+  const start = () => {
+    scan(document);
+    new MutationObserver(ms => { for (const m of ms) {
+      if (m.type === 'attributes') {
+        if (String(m.oldValue).toLowerCase() === 'password') seen.add(m.target);
+        note(m.target);
+      } else m.addedNodes.forEach(n => { note(n); scan(n); });
+    } }).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['type'], attributeOldValue: true});
+  };
+  if (document.documentElement) start(); else document.addEventListener('DOMContentLoaded', start);
+}"""
+
+# The same idea as a CSS selector, for screenshots (Playwright masks what it matches).
+SECRET_FIELD_CSS = ", ".join(
+    ['input[type="password" i]', 'input[name="pass" i]', 'input[id="pass" i]']
+    + [f'input[autocomplete*="{w}" i]' for w in ("password", "one-time-code", "cc-number", "cc-csc", "cc-exp")]
+    + [f'input[{attr}*="{w}" i]' for attr in ("name", "id", "aria-label", "placeholder")
+       for w in ("passw", "pwd", "passcode", "passphrase", "otp", "one-time", "totp", "mfa", "2fa", "cvv", "cvc")]
+)
+
+# Accessibility-tree lines that can end with a field's value: `- textbox "Name" [attrs]: value`.
+FIELD_LINE = re.compile(
+    r'^(?P<head>\s*- (?P<role>textbox|searchbox|combobox|spinbutton)(?: "(?P<name>(?:[^"\\]|\\.)*)")?'
+    r'(?: \[[^\]\n]*\])*): (?P<value>.*\S.*)$'
+)
+
+# Field names (accessible names) that say "secret" whatever the page does with the field.
+SECRET_FIELD_NAME = re.compile(
+    r"(passw|passcode|passphrase|\bpin\b|one.?time|\botp\b|\bmfa\b|\b2fa\b|totp|verification.?code|security.?code|"
+    r"sign.?in.?code|auth\w*.?code|\bcvv\b|\bcvc\b|card.?number|secret|api.?key|recovery.?(key|code)|"
+    r"contrase|passwort|kennwort|mot de passe|senha|wachtwoord|hasło|haslo|lösenord|salasana|adgangskode|şifre|пароль|パスワード|密码|密碼|비밀번호)",
+    re.I,
+)
+
+
+def snapshot_fields(snapshot: str) -> set[tuple[str, str | None]]:
+    """The (role, name) of every field that shows a value in an accessibility snapshot. The name is ''
+    for a field without one and None when it could not be read (such a field is treated as secret)."""
+    out: set[tuple[str, str | None]] = set()
+    for line in snapshot.splitlines():
+        m = FIELD_LINE.match(line)
+        if m:
+            out.add((m["role"], _snapshot_name(m["name"])))
+    return out
+
+
+def _snapshot_name(raw: str | None) -> str | None:
+    if raw is None:
+        return ""
+    try:
+        return json.loads(f'"{raw}"')
+    except Exception:
+        return None
+
+
+def mask_field_values(snapshot: str, secret: set[tuple[str, str | None]]) -> str:
+    """Replace the value of each field whose (role, name) is in `secret`, or whose name says it is secret."""
+    lines = snapshot.splitlines()
+    for i, line in enumerate(lines):
+        m = FIELD_LINE.match(line)
+        if not m:
+            continue
+        name = _snapshot_name(m["name"])
+        if (m["role"], name) in secret or name is None or SECRET_FIELD_NAME.search(name):
+            lines[i] = f"{m['head']}: {REDACTED}"
+    return "\n".join(lines)

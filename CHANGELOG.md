@@ -10,6 +10,32 @@ To update: `uv tool upgrade portal-mcp` (or `pipx upgrade portal-mcp`), then res
 
 ## [Unreleased]
 
+### Security
+
+- `portal_tree` could return what was typed in a password or one-time-code field, including a password the
+  browser filled in by itself or one shown with the page's "show password" button: the accessibility tree
+  includes field values. Those values now show as `[REDACTED]`. A field counts as secret from its type,
+  attributes and labels (in several languages) or from having been a password field earlier in the tab, never
+  from its value; a field that cannot be checked is hidden too. Update soon if you use `portal_tree`.
+- `portal_screenshot` covers password, one-time-code and payment fields.
+- Error messages from Playwright lose their "Call log" before they are returned.
+
+### Added
+
+- `portal_batch_get(batch={"site_a": [...], "site_b": [...]})` reads several portals in one call, in parallel.
+  A slow, signed-out or unreachable portal only gets an `error` on its own entries.
+- `auth: app` portals reuse the last app request the portal accepted (`app_request.reuse_seconds`, 240 by
+  default, 0 to turn it off), so later reads and writes skip the reload or click and do not wait for the tab.
+- Write results say `outcome: "unknown"` when the portal did not answer, and `retried_after_401` when a reused
+  app request was rejected with 401 and the write went out once more with a fresh one (the only resend).
+
+### Changed
+
+- Writes to one site go one at a time, in the order they were asked for.
+- API reads with a reused app request no longer wait for a page that is loading in the same site's tab.
+- The connection to the browser is checked with a real call, so portal-mcp reconnects by itself when
+  Playwright's helper process has stopped (before, every call failed until the server was restarted).
+
 ### Fixed
 
 - README: on Windows, install and upgrade from your own terminal, not through Claude in the Claude desktop app,

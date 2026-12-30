@@ -118,6 +118,9 @@ class FakePortal(BaseHTTPRequestHandler):
         qs = parse_qs(u.query)
         if u.path == "/":
             self._html(PAGE.replace("__TOKEN__", TOKEN).replace("__CSRF__", CSRF))
+        elif u.path == "/api/expired":   # as if the app's token had expired
+            self._authed()
+            self._json(401, {"error": "token expired"})
         elif u.path.startswith("/api/"):
             if not self._authed():
                 return self._json(401, {"error": "unauthorized"})
@@ -277,7 +280,13 @@ async def main(args) -> int:
             run.check(f"app mode GET reuses the app's request ({sec}s)", not err and d.get("status") == 200 and d.get("via") == "app-request", str(d))
             run.check("token redacted in returned data", not err and "[REDACTED]" in d.get("data", "") and TOKEN not in json.dumps(d), str(d))
             err, d, _, sec = await call("portal_batch_get", site="fakeapp", paths=["/api/a", "/api/b", "/api/c"])
-            run.check(f"app mode batch of 3 GETs in one trigger ({sec}s)", not err and [x["status"] for x in d["results"]] == [200, 200, 200], str(d))
+            run.check(f"app mode batch of 3 GETs reuses the kept app request, no reload ({sec}s)",
+                      not err and [x["status"] for x in d["results"]] == [200, 200, 200]
+                      and {x.get("via") for x in d["results"]} == {"app-request (reused)"}, str(d))
+            err, d, _, sec = await call("portal_batch_get", batch={"fakeapp": ["/api/a"], "fakecookie": ["/capi/whoami"]})
+            run.check(f"batch across two sites ({sec}s)",
+                      not err and [x["site"] for x in d["results"]] == ["fakeapp", "fakecookie"]
+                      and d["results"][0].get("status") == 200 and "error" not in d["results"][1], str(d))
             before = SEEN["items_created"]
             err, d, _, _ = await call("portal_write", site="fakeapp", path="/api/items", method="POST", body='{"title": "x"}', confirm="nope")
             run.check("portal_write without a valid preview token is refused", err and "confirm token" in str(d) and SEEN["items_created"] == before, str(d))
@@ -288,6 +297,10 @@ async def main(args) -> int:
                       and any("someone@example.org" in x for x in d.get("possible_side_effects", [])), str(d))
             err, d, _, _ = await write(site="fakeapp", path="/api/items", method="POST", body='{"title": "via app"}')
             run.check("app mode write (reuses the app's POST)", not err and d.get("status") == 201 and SEEN["items_created"] == before + 1, str(d))
+            err, d, _, sec = await write(site="fakeapp", path="/api/items", method="POST", body='{"title": "second"}')
+            run.check(f"second app write reuses the kept request and is sent once ({sec}s)",
+                      not err and d.get("status") == 201 and d.get("via") == "app-request (reused)"
+                      and SEEN["items_created"] == before + 2, str(d))
 
             err, d, _, _ = await call("portal_get", site="fakecookie", path="/api/me")
             run.check("cookie mode on a header-auth API gets 401 + hint", not err and d.get("status") == 401 and "auth: app" in d.get("hint", ""), str(d))
@@ -303,6 +316,17 @@ async def main(args) -> int:
             run.check("portal_type into a normal field", not err, str(d))
             err, d, _, _ = await call("portal_type", site="fakecookie", value="x", label="Password")
             run.check("portal_type refuses a password field", err and "password" in str(d).lower(), str(d))
+            # what the user or the browser's autofill would do: a password in the field, then "show password"
+            made_up = "made-up-" + secrets.token_hex(6)
+            await fill_password(args.port, made_up)
+            err, d, _, _ = await call("portal_tree", site="fakecookie")
+            run.check("portal_tree hides a typed password", not err and made_up not in json.dumps(d)
+                      and "[REDACTED]" in d.get("tree", "") and "draft item" in d.get("tree", ""), str(d)[:400])
+            await fill_password(args.port, made_up, reveal=True)
+            err, d, _, _ = await call("portal_tree", site="fakecookie")
+            run.check("portal_tree hides a password shown with 'show password'", not err and made_up not in json.dumps(d), str(d)[:400])
+            err, d, _, _ = await call("portal_screenshot", site="fakecookie")
+            run.check("portal_screenshot works with password fields masked", not err, str(d)[:300])
             err, d, _, _ = await call("portal_select", site="fakecookie", option="High", label="Priority")
             run.check("portal_select picks an option", not err and "priority: High" in d.get("text", ""), str(d))
             err, d, _, _ = await call("portal_click", site="fakecookie", role="button", name="Show time")
@@ -362,7 +386,10 @@ async def main(args) -> int:
             run.check("a page that only asks to sign in is 'login_required' (by content)",
                       not err and d.get("session") == "login_required" and "sign" in d.get("session_reason", ""), str(d))
             err, d, _, sec = await call("portal_get", site="fakeapp", path="/api/while-signed-out")
-            run.check(f"app mode on a sign-in page fails fast with a clear error ({sec}s)",
+            run.check(f"the kept app request works while the tab shows a sign-in page, if the portal accepts it ({sec}s)",
+                      not err and d.get("status") == 200 and d.get("via") == "app-request (reused)", str(d))
+            err, d, _, sec = await call("portal_get", site="fakeapp", path="/api/expired")
+            run.check(f"rejected kept request + sign-in page: fails fast with a clear error ({sec}s)",
                       err and "sign-in page" in str(d) and sec < 10, str(d))
             await call("portal_open", site="fakeapp", path="/")
             err, d, _, _ = await call("portal_open", site="fakecookie", path="/members")
@@ -375,6 +402,14 @@ async def main(args) -> int:
             _, _, _, slow_sec = await slow
             run.check(f"a slow call on one site does not block another site ({fast_sec}s vs {slow_sec}s)",
                       not err and d.get("status") == 200 and fast_sec < slow_sec - 1, str(d))
+            # the same site: a long page load holds the tab, but a read with the kept app request needs no tab
+            await call("portal_get", site="fakeapp", path="/api/warm-up")
+            slow = asyncio.create_task(call("portal_open", site="fakeapp", path="/open/slow?s=4", wait_seconds=0))
+            await asyncio.sleep(0.3)
+            err, d, _, fast_sec = await call("portal_get", site="fakeapp", path="/api/during-page-load")
+            _, _, _, slow_sec = await slow
+            run.check(f"a long page load does not hold up an API read on the same site ({fast_sec}s vs {slow_sec}s)",
+                      not err and d.get("status") == 200 and fast_sec < 2 and slow_sec >= 3.5, str(d))
 
             await call("portal_open", site="fakecookie", path="/?who=a")
             s2 = await client()
@@ -467,6 +502,20 @@ async def main(args) -> int:
     if run.failed:
         print("FAILED: " + "; ".join(run.failed))
     return 0 if not run.failed else 1
+
+
+async def fill_password(port: int, value: str, reveal: bool = False) -> None:
+    """Type into the fake portal's password field from outside portal-mcp, as the user or autofill would."""
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as pw:
+        b = await pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=10000)
+        for p in b.contexts[0].pages:
+            if await p.locator("input[name=pw]").count():
+                await p.fill("input[name=pw]", value)
+                if reveal:
+                    await p.evaluate("document.querySelector('input[name=pw]').type = 'text'")
+        # disconnect only: the browser keeps running for the rest of the test
 
 
 async def close_browser(port: int, proc):

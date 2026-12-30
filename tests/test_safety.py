@@ -121,3 +121,52 @@ def test_bitlocker_keys_and_configured_value_patterns():
     finally:
         set_extra_value_patterns([])
     assert redact_text("ref CUST-1234 ok") == "ref CUST-1234 ok"
+
+
+# --------------------------------------------------------------------------- field values in the accessibility tree
+from portal_mcp.safety import SECRET_FIELD_CSS, mask_field_values, snapshot_fields  # noqa: E402
+
+SNAP = "\n".join([
+    '- heading "Sign in" [level=2]',
+    '- textbox "User name" [required]: demo',
+    '- textbox "Password" [required]: made-up-pw-1',
+    '- textbox "Note \\"draft\\"": hello there',
+    "- textbox: unnamed value",
+    '- searchbox "Search": password reset',
+    '- textbox "Empty"',
+    '- button "Sign in"',
+])
+
+
+def test_snapshot_fields_lists_fields_with_a_value():
+    assert snapshot_fields(SNAP) == {("textbox", "User name"), ("textbox", "Password"), ("textbox", 'Note "draft"'),
+                                     ("textbox", ""), ("searchbox", "Search")}
+
+
+def test_mask_field_values_hides_secret_fields_only():
+    out = mask_field_values(SNAP, {("textbox", "")})
+    assert "made-up-pw-1" not in out                      # its name says it is a password
+    assert "unnamed value" not in out                     # the browser said it is secret
+    assert '- textbox "Password" [required]: ' + REDACTED in out
+    for kept in ("demo", "hello there", "password reset", '- textbox "Empty"', '- button "Sign in"'):
+        assert kept in out
+    assert len(out.splitlines()) == len(SNAP.splitlines())
+
+
+def test_secret_names_in_other_languages_and_codes():
+    snap = "\n".join(['- textbox "Contraseña": a1', '- textbox "Mot de passe": a2', '- textbox "PIN": a3',
+                      '- textbox "One-time code": a4', '- textbox "Verification code": a5', '- textbox "Title": keep'])
+    out = mask_field_values(snap, set())
+    assert [x for x in ("a1", "a2", "a3", "a4", "a5") if x in out] == []
+    assert "keep" in out
+
+
+def test_unreadable_names_are_masked():
+    out = mask_field_values('- textbox "broken \\q": value-x', set())
+    assert "value-x" not in out
+
+
+def test_secret_field_css_values_are_quoted():
+    # unquoted values that start with a digit ("2fa") make the whole selector invalid
+    for part in SECRET_FIELD_CSS.split(", "):
+        assert part.startswith("input[") and part.count('"') == 2, part

@@ -44,6 +44,7 @@ class AppRequest:
     write_pattern: str = ""      # glob of a POST/PUT/PATCH the app sends (needed for portal_write)
     write_trigger: str = ""      # defaults to `trigger`
     timeout_seconds: float = 45
+    reuse_seconds: float = 240   # reuse the last request the portal accepted for this long (0 = always a fresh one)
 
 
 @dataclass
@@ -220,6 +221,7 @@ def _site(name: str, raw: dict) -> Site:
             write_pattern=str(ar.get("write_pattern") or ""),
             write_trigger=str(ar.get("write_trigger") or ""),
             timeout_seconds=float(ar.get("timeout_seconds") or 45),
+            reuse_seconds=max(0.0, float(ar["reuse_seconds"] if ar.get("reuse_seconds") is not None else 240)),
         )
     if auth == "app" and app is None:
         raise ConfigError(f"site {name!r}: auth: app needs an app_request section.")

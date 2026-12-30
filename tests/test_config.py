@@ -73,3 +73,13 @@ def test_new_settings(tmp_path):
         load_config(write(tmp_path, {"extra_secret_patterns": ["(unclosed"], "sites": {}}))
     default = load_config(write(tmp_path, {"sites": {}}))
     assert default.audit_path == default.output_dir / "audit.jsonl"
+
+
+def test_app_request_reuse_seconds(tmp_path):
+    base = {"url": "https://app.example.com", "auth": "app"}
+    cfg = load_config(write(tmp_path, {"sites": {
+        "a": {**base, "app_request": {"pattern": "**/api/**"}},
+        "b": {**base, "app_request": {"pattern": "**/api/**", "reuse_seconds": 0}},
+        "c": {**base, "app_request": {"pattern": "**/api/**", "reuse_seconds": 60}},
+    }}))
+    assert [cfg.sites[n].app_request.reuse_seconds for n in "abc"] == [240, 0, 60]
